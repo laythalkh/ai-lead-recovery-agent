@@ -1,0 +1,229 @@
+{
+  "name": "AI Lead Recovery Agent",
+  "nodes": [
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Sheet1",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "lead_id": "={{ $json['lead_id'] }}",
+            "name": "={{ $json.name }}",
+            "phone": "={{ $json.phone }}",
+            "message": "={{ $json.message }}",
+            "source": "={{ $json.source }}",
+            "status": "new",
+            "last_contact_date": "={{ $now }}",
+            "follow_up_count": "0",
+            "ai_intent": "={{ $json.ai_intent }}",
+            "lead_score": "={{ $json.lead_score }}",
+            "should_follow_up": "={{ $json.should_follow_up }}"
+          }
+        }
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [-1280, -416],
+      "name": "Save Lead",
+      "credentials": {}
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lead-capture",
+        "responseMode": "lastNode"
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [-1952, -192],
+      "name": "Webhook"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "name": "lead_id",
+              "value": "={{ Date.now() }}",
+              "type": "string"
+            },
+            {
+              "name": "name",
+              "value": "={{ $json.body.name }}",
+              "type": "string"
+            },
+            {
+              "name": "phone",
+              "value": "={{ $json.body.phone }}",
+              "type": "string"
+            },
+            {
+              "name": "message",
+              "value": "={{ $json.body.message }}",
+              "type": "string"
+            },
+            {
+              "name": "source",
+              "value": "={{ $json.body.source }}",
+              "type": "string"
+            },
+            {
+              "name": "status",
+              "value": "new",
+              "type": "string"
+            },
+            {
+              "name": "last_contact_date",
+              "value": "={{ $now }}",
+              "type": "string"
+            },
+            {
+              "name": "follow_up_count",
+              "value": "0",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [-1760, -416],
+      "name": "Prepare Data"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:11434/api/generate",
+        "sendHeaders": true,
+        "specifyHeaders": "json",
+        "jsonHeaders": "={\"Content-Type\": \"application/json\"}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\"model\": \"llama3\",\"prompt\": \"Analyze this lead message:\\n{{$json.message}}\\n\\nReturn JSON only:\\n{\\\"intent\\\": \\\"\\\",\\\"lead_score\\\": \\\"hot/warm/cold\\\",\\\"should_follow_up\\\": true}\",\"stream\": false}"
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [-1648, -208],
+      "name": "AI Analysis"
+    },
+    {
+      "parameters": {
+        "jsCode": "const text = $json.response;\nconst match = text.match(/\\{[\\s\\S]*\\}/);\n\nif (match) {\n  const parsed = JSON.parse(match[0]);\n  return [{ json: { ...$json, ...parsed } }];\n}\n\nreturn [{ json: $json }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-1500, -400],
+      "name": "Parse AI"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "conditions": [
+            {
+              "leftValue": "={{ $json.should_follow_up }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [-1200, -200],
+      "name": "Check Follow Up"
+    },
+    {
+      "parameters": {
+        "amount": 1
+      },
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [-1000, -200],
+      "name": "Wait"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "name": "follow_up_message",
+              "value": "=Hey {{ $json.name }} 👋 Just checking if you're still interested 😊",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3,
+      "position": [-850, -400],
+      "name": "Prepare Message"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.twilio.com/2010-04-01/Accounts/ACCOUNT_SID/Messages.json",
+        "sendBody": true,
+        "contentType": "form-urlencoded",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "To",
+              "value": "whatsapp:+XXXXXXXXXXX"
+            },
+            {
+              "name": "From",
+              "value": "whatsapp:+XXXXXXXXXXX"
+            },
+            {
+              "name": "Body",
+              "value": "={{ $json.follow_up_message }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [-700, -200],
+      "name": "Send WhatsApp",
+      "credentials": {}
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [[{ "node": "Prepare Data", "type": "main", "index": 0 }]]
+    },
+    "Prepare Data": {
+      "main": [[{ "node": "AI Analysis", "type": "main", "index": 0 }]]
+    },
+    "AI Analysis": {
+      "main": [[{ "node": "Parse AI", "type": "main", "index": 0 }]]
+    },
+    "Parse AI": {
+      "main": [[{ "node": "Save Lead", "type": "main", "index": 0 }]]
+    },
+    "Save Lead": {
+      "main": [[{ "node": "Check Follow Up", "type": "main", "index": 0 }]]
+    },
+    "Check Follow Up": {
+      "main": [[{ "node": "Wait", "type": "main", "index": 0 }]]
+    },
+    "Wait": {
+      "main": [[{ "node": "Prepare Message", "type": "main", "index": 0 }]]
+    },
+    "Prepare Message": {
+      "main": [[{ "node": "Send WhatsApp", "type": "main", "index": 0 }]]
+    }
+  }
+}
